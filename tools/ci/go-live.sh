@@ -12,8 +12,11 @@
 #                                       channel still points at it (used for nightly)
 set -euo pipefail
 
-# Portable across GitHub-hosted Linux/macOS and self-hosted Macs: shasum and python3 instead of sha256sum and jq.
-sha256() { shasum -a 256 | cut -d' ' -f1; }
+# Portable across GitHub-hosted Linux/macOS/Windows and self-hosted Macs: python3 instead of jq, and
+# whichever of shasum (Macs) and sha256sum (Git Bash on Windows) there is.
+sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -d' ' -f1; }
+# Windows programs (aws, python3) end their lines with CR LF; a CR left in a version or a key matches nothing.
+no_cr() { tr -d '\r'; }
 
 base="s3://$BUCKET/$GAME/$PLATFORM"
 
@@ -32,7 +35,7 @@ wait_for() {
 
 pointer_version() { # <s3 key> -> version it points at, or nothing
   aws s3 cp "s3://$BUCKET/$1" - 2>/dev/null |
-    python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' 2>/dev/null || true
+    python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' 2>/dev/null | no_cr || true
 }
 
 previous=$(pointer_version "$GAME/$PLATFORM/$CHANNEL.json")
@@ -58,7 +61,7 @@ if [[ "${PRUNE_PREVIOUS:-false}" == "true" && -n "$previous" && "$previous" != "
   # Channel files start with a letter, version manifests with a digit.
   in_use=false
   for key in $(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$GAME/$PLATFORM/" --delimiter / \
-                 --query 'Contents[].Key' --output text); do
+                 --query 'Contents[].Key' --output text | no_cr); do
     name=${key##*/}
     [[ "$name" =~ ^[A-Za-z][A-Za-z0-9_-]*\.json$ && "$name" != "$CHANNEL.json" ]] || continue
     if [[ "$(pointer_version "$key")" == "$previous" ]]; then
